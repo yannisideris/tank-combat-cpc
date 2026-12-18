@@ -5,6 +5,7 @@ A top-down tank game in Z80 assembly for a standard Amstrad CPC 6128. You drive 
 ## Play
 
 - **In the browser:** [play Tank Combat CPC](https://yannisideris.github.io/tank-combat-cpc/). The page carries its own small CPC emulator, so there is nothing to install. Click the screen to start. It works with the keyboard or a gamepad, and has a green-screen view.
+- **On itch.io:** [yannis-sideris.itch.io/tank-combat-cpc](https://yannis-sideris.itch.io/tank-combat-cpc), the same page and disc.
 - **On a real 6128 or in an emulator:** download [TANK.DSK](https://yannisideris.github.io/tank-combat-cpc/TANK.DSK), put it in drive A and type `RUN"TANK"`. It needs the standard ROMs (BASIC 1.1 and AMSDOS) and 128K.
 
 ![Level 4: you and an ally against a scout and a heavy](docs/img/battle.png)
