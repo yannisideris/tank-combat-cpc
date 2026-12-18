@@ -1,0 +1,12 @@
+# third-party tools, downloaded separately (see README)
+tools/rasm/
+tools/cpcec/
+# build outputs (the playable files are copied to docs/)
+build/
+# local copies and images that are not part of the source
+backup/
+promo/
+*.png
+!docs/img/*.png
+__pycache__/
+.claude/

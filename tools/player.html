@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tank Combat CPC — Amstrad CPC 6128</title>
+<style>
+  :root { --bg: #101414; --panel: #1b2222; --ink: #b9c6c4; --dim: #6f7d7b; --mint: #7fe0b0; --cyan: #1f8a8a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 14px/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  body { display: flex; flex-direction: column; align-items: center; padding: 18px 12px 28px; gap: 14px; }
+  h1 { margin: 0; font-size: 15px; letter-spacing: .25em; font-weight: 600; color: var(--mint); }
+  h1 span { color: var(--dim); letter-spacing: .1em; font-weight: 400; }
+  .monitor { position: relative; width: min(96vw, calc((100vh - 170px) * 1.4118), 1152px);
+    aspect-ratio: 768 / 544; background: #000; border-radius: 14px; padding: 2.2%;
+    box-shadow: 0 0 0 2px #2a3333, 0 18px 50px rgba(0,0,0,.6) inset, 0 10px 40px rgba(0,0,0,.5); }
+  .monitor.green { box-shadow: 0 0 0 2px #2a3333, 0 0 60px rgba(60,255,120,.08), 0 10px 40px rgba(0,0,0,.5); }
+  canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; border-radius: 6px; outline: none; }
+  .green canvas { filter: blur(.35px) brightness(1.08); }
+  .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,.55); color: var(--mint); font-size: 15px; letter-spacing: .15em; cursor: pointer; border-radius: 14px; }
+  .overlay[hidden] { display: none; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  button, a.btn { background: var(--panel); color: var(--ink); border: 1px solid #2f3a3a; border-radius: 6px;
+    padding: 6px 12px; font: inherit; cursor: pointer; text-decoration: none; }
+  button:hover, a.btn:hover { border-color: var(--cyan); color: #fff; }
+  button[aria-pressed="true"] { border-color: var(--mint); color: var(--mint); }
+  .keys { max-width: 760px; color: var(--dim); text-align: center; font-size: 12.5px; }
+  .keys b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>TANK COMBAT <span>· AMSTRAD CPC 6128</span></h1>
+<div class="monitor" id="mon">
+  <canvas id="scr" width="768" height="544" tabindex="0" aria-label="Tank game screen"></canvas>
+  <div class="overlay" id="ov">CLICK TO PLAY</div>
+</div>
+<div class="bar">
+  <button id="bMon" aria-pressed="false">Green screen</button>
+  <button id="bSnd" aria-pressed="true">Sound on</button>
+  <button id="bRst">Reset</button>
+  <!--DSK--><a class="btn" id="bDsk" download="TANK.DSK">Download .DSK</a><!--/DSK-->
+</div>
+<div class="keys">
+  <b>Up/Down</b> drive · <b>Left/Right</b> turn · <b>Space</b> fire, hold for turbo · <b>Shift</b> turbo · <b>Esc</b> pause<br>
+  Gamepad: stick or d-pad · <b>A</b> fire, hold for turbo · <b>RT</b> / <b>RB</b> / <b>B</b> turbo<br>
+  On a real 6128 or an emulator: insert TANK.DSK and type <b>RUN"TANK"</b>
+</div>
+<script>/*Z80*/</script>
+<script>/*CPC*/</script>
+<script>
+'use strict';
+const BIN = "/*BIN*/", BIN6 = "/*BIN6*/", BIN7 = "/*BIN7*/";
+const DSK = "/*DSK*/";
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+let m;
+function boot() {
+  m = CPC();
+  m.ram.set(b64(BIN6), 6 * 0x4000);   // banks 6 and 7 (sprites), as the BASIC loader leaves them
+  m.ram.set(b64(BIN7), 7 * 0x4000);
+  m.ram.set(b64(BIN), 0x4000);        // TANK0.BIN where the loader puts it, run from there
+  m.cpu.pc = 0x4000; m.cpu.sp = 0xBFF0;
+}
+boot();
+
+// ---- screen
+const cv = document.getElementById('scr'), cx = cv.getContext('2d');
+const W = m.W, H = m.H;
+const img = cx.createImageData(W, H * 2), line = new Uint8ClampedArray(W * H * 4);
+let monitor = store.get('tank.monitor') || 'colour';
+function draw() {
+  m.toRGBA(line, monitor);
+  const d = img.data, row = W * 4;
+  for (let y = 0; y < H; y++) {
+    const s = y * row, a = y * 2 * row, b = a + row;
+    d.set(line.subarray(s, s + row), a);
+    for (let i = 0; i < row; i += 4) {      // second line of each pair a little darker: soft scanlines
+      d[b + i] = line[s + i] * .78; d[b + i + 1] = line[s + i + 1] * .78; d[b + i + 2] = line[s + i + 2] * .78; d[b + i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+}
+
+// ---- sound
+const T_FRAME = 79872;
+let ac = null, ay = null, node = null, soundOn = store.get('tank.sound') !== 'off';
+const ring = new Float32Array(16384); let rw = 0, rr = 0;
+function startAudio() {
+  if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+  ac = new AC(); ay = AY(ac.sampleRate);
+  node = ac.createScriptProcessor(1024, 0, 1);
+  node.onaudioprocess = e => {
+    const out = e.outputBuffer.getChannelData(0);
+    for (let i = 0; i < out.length; i++) {
+      if (rr !== rw) { out[i] = ring[rr]; rr = (rr + 1) & 16383; } else out[i] = 0;
+    }
+  };
+  const g = ac.createGain(); g.gain.value = .5;
+  node.connect(g); g.connect(ac.destination);
+}
+function audioFrame() {
+  if (!ay) return;
+  const n = Math.round(ac.sampleRate / 50.08), w = m.psgWrites; let wi = 0;
+  const backlog = (rw - rr) & 16383;
+  if (backlog > ac.sampleRate * 0.12) { for (const x of w) ay.write(x[1], x[2]); return; }   // too far ahead: keep regs only
+  for (let i = 0; i < n; i++) {
+    const t = i * T_FRAME / n;
+    while (wi < w.length && w[wi][0] <= t) { ay.write(w[wi][1], w[wi][2]); wi++; }
+    ring[rw] = soundOn ? ay.sample() * 0.9 : (ay.sample(), 0); rw = (rw + 1) & 16383;
+  }
+  while (wi < w.length) { ay.write(w[wi][1], w[wi][2]); wi++; }
+}
+
+// ---- keyboard: PC key -> CPC key name
+const MAP = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Space: 'space',
+  Enter: 'return', NumpadEnter: 'enter', Escape: 'esc', Tab: 'tab', Backspace: 'del', Delete: 'clr',
+  ShiftLeft: 'shift', ShiftRight: 'shift', ControlLeft: 'ctrl', ControlRight: 'ctrl', CapsLock: 'caps',
+  Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Minus: '-', BracketLeft: '[', BracketRight: ']' };
+for (let c = 65; c <= 90; c++) MAP['Key' + String.fromCharCode(c)] = String.fromCharCode(c + 32);
+for (let d = 0; d <= 9; d++) { MAP['Digit' + d] = String(d); MAP['Numpad' + d] = 'f' + d; }
+// A key stays down for at least 3 frames, so a quick tap is never shorter than one keyboard scan.
+const held = new Map(), letGo = new Set();
+addEventListener('keydown', e => {
+  const k = MAP[e.code]; if (!k || e.ctrlKey && e.code !== 'ControlLeft' && e.code !== 'ControlRight' || e.metaKey || e.altKey) return;
+  e.preventDefault(); begin();
+  if (!e.repeat) held.set(k, m.frames);
+  letGo.delete(k); m.pressKey(k, true);
+});
+addEventListener('keyup', e => {
+  const k = MAP[e.code]; if (!k) return;
+  e.preventDefault(); letGo.add(k); releaseDue();
+});
+function releaseDue() {
+  for (const k of letGo) if (m.frames - (held.get(k) ?? -9) >= 3) { letGo.delete(k); held.delete(k); m.pressKey(k, false); }
+}
+addEventListener('blur', () => { held.clear(); letGo.clear(); m.releaseAll(); });
+
+// ---- main loop at 50 Hz
+let running = false, last = 0, acc = 0;
+const ov = document.getElementById('ov');
+function begin() { if (!running) { running = true; ov.hidden = true; last = performance.now(); acc = 0; } startAudio(); cv.focus(); }
+ov.addEventListener('click', begin);
+cv.addEventListener('click', begin);
+// ---- gamepad -> CPC joystick port (stick or d-pad, A fires, RT / RB / B slide)
+const padNow = {};
+function pollPad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let p = null;
+  for (const q of pads) if (q && q.connected) { p = q; break; }
+  const btn = i => !!(p && p.buttons[i] && (p.buttons[i].pressed || p.buttons[i].value > 0.4));
+  const ax = i => (p && p.axes[i]) || 0;
+  const want = {
+    jup: btn(12) || ax(1) < -0.45, jdown: btn(13) || ax(1) > 0.45,
+    jleft: btn(14) || ax(0) < -0.45, jright: btn(15) || ax(0) > 0.45,
+    fire1: btn(0) || btn(2), fire2: btn(7) || btn(5) || btn(1),
+  };
+  for (const k in want) if (want[k] !== !!padNow[k]) {
+    padNow[k] = want[k]; m.pressKey(k, want[k]);
+    if (want[k]) begin();
+  }
+}
+addEventListener('gamepadconnected', () => begin());
+function loop(now) {
+  if (running && !document.hidden) pollPad();
+  if (running && !document.hidden) {
+    acc += Math.min(now - last, 100);
+    let n = 0;
+    while (acc >= 19.968 && n < 4) { m.runFrame(); releaseDue(); audioFrame(); acc -= 19.968; n++; }
+    if (n) draw();
+  }
+  last = now;
+  requestAnimationFrame(loop);
+}
+// show the first frames straight away, then wait for a click (browsers need one before sound)
+for (let i = 0; i < 40; i++) m.runFrame();
+draw();
+requestAnimationFrame(loop);
+
+// ---- buttons
+const mon = document.getElementById('mon'), bMon = document.getElementById('bMon'), bSnd = document.getElementById('bSnd');
+function setMonitor(v) {
+  monitor = v; store.set('tank.monitor', v);
+  mon.classList.toggle('green', v === 'green');
+  bMon.setAttribute('aria-pressed', v === 'green'); bMon.textContent = v === 'green' ? 'Green screen' : 'Colour monitor';
+  draw();
+}
+function setSound(v) {
+  soundOn = v; store.set('tank.sound', v ? 'on' : 'off');
+  bSnd.setAttribute('aria-pressed', v); bSnd.textContent = v ? 'Sound on' : 'Sound off';
+}
+bMon.onclick = () => { setMonitor(monitor === 'green' ? 'colour' : 'green'); cv.focus(); };
+bSnd.onclick = () => { setSound(!soundOn); cv.focus(); };
+document.getElementById('bRst').onclick = () => { boot(); held.clear(); letGo.clear(); for (const k in padNow) padNow[k] = false; begin(); };
+const bDsk = document.getElementById('bDsk');
+if (bDsk) bDsk.href = 'data:application/octet-stream;base64,' + DSK;
+setMonitor(monitor); setSound(soundOn);
+</script>
+</body>
+</html>
